@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ナンプレ 唯一解チェッカー</title>
+<style>
+  :root { --bg:#fafafa; --fg:#222; --line:#222; --thin:#bbb; --cell:#fff; --hidden:#eef2f7; --hint:#b8c2d0; --ok:#1a7f37; --ng:#cf222e; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#16181d; --fg:#e8e8e8; --line:#ddd; --thin:#555; --cell:#20232a; --hidden:#2a3040; --hint:#556; --ok:#4ac26b; --ng:#ff7b72; }
+  }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--fg); font-family:system-ui,sans-serif; display:flex; flex-direction:column; align-items:center; }
+  h1 { font-size:1.2rem; margin:8px 0; }
+  #board { display:grid; grid-template-columns:repeat(9,1fr); width:min(92vw,450px); aspect-ratio:1; border:3px solid var(--line); background:var(--cell); user-select:none; }
+  .cell { display:flex; align-items:center; justify-content:center; font-size:min(6vw,28px); border:1px solid var(--thin); cursor:pointer; background:var(--cell); }
+  .cell.hidden { background:var(--hidden); }
+  .cell.hint { color:var(--hint); }
+  .cell:nth-child(9n+3), .cell:nth-child(9n+6) { border-right:3px solid var(--line); }
+  .cell:nth-child(n+19):nth-child(-n+27), .cell:nth-child(n+46):nth-child(-n+54) { border-bottom:3px solid var(--line); }
+  #msg { margin:16px 0 4px; font-size:1.15rem; font-weight:bold; min-height:1.5em; text-align:center; }
+  #msg.ok { color:var(--ok); } #msg.ng { color:var(--ng); }
+  #info { font-size:.9rem; opacity:.8; margin-bottom:12px; }
+  button { font-size:1rem; padding:8px 18px; border-radius:8px; border:1px solid var(--thin); background:var(--cell); color:var(--fg); cursor:pointer; }
+  label { font-size:.9rem; margin-top:12px; }
+</style>
+</head>
+<body>
+<h1>ナンプレ 唯一解チェッカー</h1>
+<div id="board"></div>
+<div id="msg"></div>
+<div id="info"></div>
+<button id="regen">新しい盤面を生成</button>
+<label><input type="checkbox" id="hintChk"> 消したマスの答えを薄く表示</label>
+
+<script>
+const boardEl = document.getElementById('board');
+const msgEl = document.getElementById('msg');
+const infoEl = document.getElementById('info');
+const hintChk = document.getElementById('hintChk');
+let solution = [];          // 完成盤面 (81)
+let shown = [];             // 各マスが表示中か
+const cells = [];
+
+for (let i = 0; i < 81; i++) {
+  const d = document.createElement('div');
+  d.className = 'cell';
+  d.addEventListener('click', () => toggle(i));
+  boardEl.appendChild(d);
+  cells.push(d);
+}
+
+const peers = [];
+for (let i = 0; i < 81; i++) {
+  const r = Math.floor(i / 9), c = i % 9;
+  peers.push([r, c, Math.floor(r / 3) * 3 + Math.floor(c / 3)]);
+}
+
+// 解の数を limit まで数える（MRV + ビットマスク）
+function countSolutions(grid, limit) {
+  const rows = new Array(9).fill(0), cols = new Array(9).fill(0), boxes = new Array(9).fill(0);
+  const g = grid.slice();
+  for (let i = 0; i < 81; i++) {
+    if (g[i]) {
+      const [r, c, b] = peers[i], bit = 1 << g[i];
+      if ((rows[r] | cols[c] | boxes[b]) & bit) return 0; // 矛盾
+      rows[r] |= bit; cols[c] |= bit; boxes[b] |= bit;
+    }
+  }
+  let count = 0;
+  (function dfs() {
+    if (count >= limit) return;
+    let best = -1, bestMask = 0, bestN = 10;
+    for (let i = 0; i < 81; i++) {
+      if (g[i]) continue;
+      const [r, c, b] = peers[i];
+      const mask = ~(rows[r] | cols[c] | boxes[b]) & 0x3FE;
+      let n = 0; for (let m = mask; m; m &= m - 1) n++;
+      if (n < bestN) { best = i; bestMask = mask; bestN = n; if (n <= 1) break; }
+    }
+    if (best < 0) { count++; return; }
+    if (bestN === 0) return;
+    const [r, c, b] = peers[best];
+    for (let v = 1; v <= 9; v++) {
+      const bit = 1 << v;
+      if (!(bestMask & bit)) continue;
+      g[best] = v; rows[r] |= bit; cols[c] |= bit; boxes[b] |= bit;
+      dfs();
+      g[best] = 0; rows[r] &= ~bit; cols[c] &= ~bit; boxes[b] &= ~bit;
+      if (count >= limit) return;
+    }
+  })();
+  return count;
+}
+
+// ランダムな完成盤面を生成
+function generateSolution() {
+  const g = new Array(81).fill(0);
+  const rows = new Array(9).fill(0), cols = new Array(9).fill(0), boxes = new Array(9).fill(0);
+  function fill(i) {
+    if (i === 81) return true;
+    const [r, c, b] = peers[i];
+    const cand = [1,2,3,4,5,6,7,8,9].filter(v => !((rows[r] | cols[c] | boxes[b]) & (1 << v)));
+    for (let k = cand.length - 1; k > 0; k--) {
+      const j = Math.floor(Math.random() * (k + 1));
+      [cand[k], cand[j]] = [cand[j], cand[k]];
+    }
+    for (const v of cand) {
+      const bit = 1 << v;
+      g[i] = v; rows[r] |= bit; cols[c] |= bit; boxes[b] |= bit;
+      if (fill(i + 1)) return true;
+      g[i] = 0; rows[r] &= ~bit; cols[c] &= ~bit; boxes[b] &= ~bit;
+    }
+    return false;
+  }
+  fill(0);
+  return g;
+}
+
+function render() {
+  for (let i = 0; i < 81; i++) {
+    const el = cells[i];
+    el.classList.toggle('hidden', !shown[i]);
+    el.classList.toggle('hint', !shown[i] && hintChk.checked);
+    el.textContent = shown[i] || hintChk.checked ? solution[i] : '';
+  }
+}
+
+function check() {
+  const grid = solution.map((v, i) => (shown[i] ? v : 0));
+  const n = countSolutions(grid, 2);
+  const givens = shown.filter(Boolean).length;
+  infoEl.textContent = `表示中の数字: ${givens} / 81`;
+  msgEl.className = n === 1 ? 'ok' : 'ng';
+  msgEl.textContent = n === 1 ? 'まだ唯一解です！' : '残念、複数解になりました！';
+}
+
+function toggle(i) {
+  shown[i] = !shown[i];
+  render();
+  check();
+}
+
+function regenerate() {
+  solution = generateSolution();
+  shown = new Array(81).fill(true);
+  render();
+  check();
+}
+
+// 表示されるのは solution[i] なので、shown が false のとき背景色だけで区別（hint オフ時は空白）
+function fixRender() {}
+hintChk.addEventListener('change', render);
+document.getElementById('regen').addEventListener('click', regenerate);
+regenerate();
+</script>
+</body>
+</html>
